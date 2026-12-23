@@ -10,20 +10,18 @@ import android.os.Looper
 import android.util.DisplayMetrics
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
-import android.view.accessibility.AccessibilityNodeInfo
-import com.example.data.CarCastStateHolder
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.min
 
 /**
- * AccessibilityService enabling two-way touch control from the Toyota Yaris Cross Android Auto
- * touchscreen to apps running on Samsung S24 Ultra during full-screen mirroring, plus targeted
- * VietMap Live HUD bubble reading (strictly limited to packages containing "vietmap").
+ * Lightweight gesture-only AccessibilityService enabling two-way touch control from the
+ * Toyota Yaris Cross Android Auto touchscreen to apps running on Samsung S24 Ultra during
+ * full-screen mirroring. Intentionally does NOT inspect or scrape any window content so it
+ * never conflicts with VietMap Live Pro's 3D map or Samsung One UI SurfaceFlinger.
  */
 class CarTouchAccessibilityService : AccessibilityService() {
 
@@ -33,7 +31,6 @@ class CarTouchAccessibilityService : AccessibilityService() {
     private var pendingScrollDy = 0f
     private var lastCarWidth = 1280
     private var lastCarHeight = 720
-    private var lastVietMapReadMs = 0L
 
     private val flushScrollRunnable = Runnable {
         flushAccumulatedScroll()
@@ -46,41 +43,7 @@ class CarTouchAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        val pkg = event?.packageName?.toString()?.lowercase(Locale.ROOT) ?: return
-        if (!pkg.contains("vietmap")) return
-
-        val now = System.currentTimeMillis()
-        if (now - lastVietMapReadMs < 400L) return
-        lastVietMapReadMs = now
-
-        val sourceNode = event.source ?: rootInActiveWindow ?: return
-        val tokens = mutableListOf<String>()
-        collectNodeTexts(sourceNode, tokens, maxDepth = 6)
-
-        val cleaned = tokens.map { it.trim() }.filter { it.isNotBlank() }.distinct()
-        if (cleaned.isEmpty()) return
-
-        val combined = cleaned.joinToString(" · ")
-        val parsed = VietMapNotificationParser.parse(
-            title = cleaned.firstOrNull().orEmpty(),
-            body = cleaned.drop(1).take(3).joinToString(" · "),
-            combined = combined,
-            tokens = cleaned
-        )
-        // Publish if we extracted meaningful speed/alert telemetry from VietMap Live's bubble or window
-        if (parsed.speedLimitKmh != null || parsed.currentSpeedKmh != null || parsed.alertText != null) {
-            CarCastStateHolder.updateVietMapHud(parsed)
-        }
-    }
-
-    private fun collectNodeTexts(node: AccessibilityNodeInfo?, out: MutableList<String>, maxDepth: Int) {
-        if (node == null || maxDepth <= 0 || out.size >= 24) return
-        node.text?.toString()?.trim()?.takeIf { it.isNotBlank() }?.let { out.add(it) }
-        node.contentDescription?.toString()?.trim()?.takeIf { it.isNotBlank() }?.let { out.add(it) }
-        val count = node.childCount
-        for (i in 0 until count) {
-            collectNodeTexts(node.getChild(i), out, maxDepth - 1)
-        }
+        // Pure gesture-injection service: never traverse window trees to guarantee zero UI freezes.
     }
 
     override fun onInterrupt() {
@@ -182,7 +145,6 @@ class CarTouchAccessibilityService : AccessibilityService() {
         val cx = phoneW * 0.5f
         val cy = phoneH * 0.5f
 
-        // Translate fling velocity into a decisive swipe on the phone screen
         val swipeDx = (velocityX * 0.14f).coerceIn(-phoneW * 0.38f, phoneW * 0.38f)
         val swipeDy = (velocityY * 0.14f).coerceIn(-phoneH * 0.38f, phoneH * 0.38f)
         if (abs(swipeDx) < 25f && abs(swipeDy) < 25f) return
@@ -207,8 +169,6 @@ class CarTouchAccessibilityService : AccessibilityService() {
         val scale = min(lastCarWidth.toFloat() / phoneW, lastCarHeight.toFloat() / phoneH)
             .coerceAtLeast(0.15f)
 
-        // Android Auto's onScroll distanceX/Y is positive when scrolling down/right (content moves up/left),
-        // so finger drag goes in the opposite direction (-dx, -dy).
         val phoneDx = (-dx / scale).coerceIn(-phoneW * 0.42f, phoneW * 0.42f)
         val phoneDy = (-dy / scale).coerceIn(-phoneH * 0.42f, phoneH * 0.42f)
 

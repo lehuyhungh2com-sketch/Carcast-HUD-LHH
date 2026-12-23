@@ -5,17 +5,17 @@ import android.app.Presentation
 import android.content.Context
 import android.graphics.Color as AndroidColor
 import android.graphics.Rect
-import android.graphics.SurfaceTexture
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.MotionEvent
-import android.view.Surface
-import android.view.TextureView
+import android.view.SurfaceHolder
+import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -57,8 +57,7 @@ class CarCastSurfaceRenderer(
     private val mainHandler = Handler(Looper.getMainLooper())
     private var virtualDisplay: VirtualDisplay? = null
     private var presentation: Presentation? = null
-    private var mirrorTextureView: TextureView? = null
-    private var mirrorSurface: Surface? = null
+    private var mirrorSurfaceView: SurfaceView? = null
     private var carWebView: WebView? = null
     private var composeOverlayView: ComposeView? = null
     private var fullscreenContainer: FrameLayout? = null
@@ -135,6 +134,7 @@ class CarCastSurfaceRenderer(
         val prefsRepo = CarCastPreferencesRepository(session.carContext.applicationContext)
 
         presentation = Presentation(session.carContext, vd.display).apply {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED)
             window?.decorView?.apply {
                 setViewTreeLifecycleOwner(session)
                 setViewTreeSavedStateRegistryOwner(session)
@@ -148,47 +148,46 @@ class CarCastSurfaceRenderer(
                 )
             }
 
-            // Persistent TextureView avoids SurfaceView hole-punching & surfaceDestroyed black screens
-            // when toggling between Cockpit Home, TV/Web, and Mirror S24 modes on Android 14-16.
-            val mTextureView = TextureView(context).apply {
+            // Persistent SurfaceView stays VISIBLE for the entire Android Auto session so its
+            // SurfaceHolder never gets destroyed on mode switches, and works reliably with
+            // MediaProjection VirtualDisplay inside a CarAppService Presentation window.
+            val mSurfaceView = SurfaceView(context).apply {
                 visibility = View.VISIBLE
-                alpha = 0f
+                setZOrderOnTop(false)
+                setZOrderMediaOverlay(false)
                 layoutParams = FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT,
                     FrameLayout.LayoutParams.MATCH_PARENT
                 )
-                surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                    override fun onSurfaceTextureAvailable(
-                        surfaceTexture: SurfaceTexture,
-                        w: Int,
-                        h: Int
-                    ) {
-                        releaseMirrorSurface()
-                        surfaceTexture.setDefaultBufferSize(w.coerceAtLeast(640), h.coerceAtLeast(360))
-                        val target = Surface(surfaceTexture)
-                        mirrorSurface = target
-                        CarCastStateHolder.attachMirrorTargetSurface(target, w, h)
-                    }
-
-                    override fun onSurfaceTextureSizeChanged(
-                        surfaceTexture: SurfaceTexture,
-                        w: Int,
-                        h: Int
-                    ) {
-                        surfaceTexture.setDefaultBufferSize(w.coerceAtLeast(640), h.coerceAtLeast(360))
-                        mirrorSurface?.let { target ->
-                            CarCastStateHolder.attachMirrorTargetSurface(target, w, h)
+                holder.addCallback(object : SurfaceHolder.Callback {
+                    override fun surfaceCreated(holder: SurfaceHolder) {
+                        val s = holder.surface
+                        if (s != null && s.isValid) {
+                            CarCastStateHolder.attachMirrorTargetSurface(
+                                s,
+                                this@apply.width.takeIf { it > 0 } ?: currentSurfaceWidth,
+                                this@apply.height.takeIf { it > 0 } ?: currentSurfaceHeight
+                            )
                         }
                     }
 
-                    override fun onSurfaceTextureDestroyed(surfaceTexture: SurfaceTexture): Boolean {
-                        releaseMirrorSurface()
-                        return true
+                    override fun surfaceChanged(
+                        holder: SurfaceHolder,
+                        format: Int,
+                        w: Int,
+                        h: Int
+                    ) {
+                        val s = holder.surface
+                        if (s != null && s.isValid) {
+                            CarCastStateHolder.attachMirrorTargetSurface(s, w, h)
+                        }
                     }
 
-                    override fun onSurfaceTextureUpdated(surfaceTexture: SurfaceTexture) = Unit
-                }
-            }.also { mirrorTextureView = it }
+                    override fun surfaceDestroyed(holder: SurfaceHolder) {
+                        CarCastStateHolder.detachMirrorTargetSurface(holder.surface)
+                    }
+                })
+            }.also { mirrorSurfaceView = it }
 
             val fsContainer = FrameLayout(context).apply {
                 setBackgroundColor(AndroidColor.BLACK)
@@ -318,7 +317,7 @@ class CarCastSurfaceRenderer(
                 }
             }.also { composeOverlayView = it }
 
-            rootContainer.addView(mTextureView)
+            rootContainer.addView(mSurfaceView)
             rootContainer.addView(webView)
             rootContainer.addView(composeOverlay)
             rootContainer.addView(fsContainer)
@@ -326,16 +325,6 @@ class CarCastSurfaceRenderer(
             setContentView(rootContainer)
             show()
         }
-    }
-
-    private fun releaseMirrorSurface() {
-        val current = mirrorSurface ?: return
-        CarCastStateHolder.detachMirrorTargetSurface(current)
-        try {
-            current.release()
-        } catch (_: Throwable) {
-        }
-        mirrorSurface = null
     }
 
     private fun exitCarWebFullscreen() {
@@ -352,34 +341,31 @@ class CarCastSurfaceRenderer(
     }
 
     private fun syncViewLayers(state: ProjectionState, settings: AppSettings, safeArea: Rect) {
-        val mView = mirrorTextureView
+        val mView = mirrorSurfaceView
         val wView = carWebView
         when (state.carDisplayMode) {
             CarDisplayMode.COCKPIT_HOME -> {
                 exitCarWebFullscreen()
-                // Keep TextureView VISIBLE (alpha 0f) so its Surface is never destroyed on mode switch
-                mView?.alpha = 0f
+                // Keep SurfaceView VISIBLE underneath the opaque Cockpit Home so its Surface stays alive
                 wView?.visibility = View.GONE
                 CarCastStateHolder.setCarWebPlayerActive(session.carContext, active = false)
             }
             CarDisplayMode.MIRROR_PHONE -> {
                 exitCarWebFullscreen()
-                mView?.alpha = if (state.isMirroringActive) 1f else 0f
                 wView?.visibility = View.GONE
                 CarCastStateHolder.setCarWebPlayerActive(session.carContext, active = false)
-                // Re-ensure mirror target surface is attached when switching back to MIRROR_PHONE
                 if (state.isMirroringActive) {
-                    mirrorSurface?.takeIf { it.isValid }?.let { validSurface ->
+                    val holderSurface = mView?.holder?.surface
+                    if (holderSurface != null && holderSurface.isValid) {
                         CarCastStateHolder.attachMirrorTargetSurface(
-                            validSurface,
-                            currentSurfaceWidth,
-                            currentSurfaceHeight
+                            holderSurface,
+                            mView.width.takeIf { it > 0 } ?: currentSurfaceWidth,
+                            mView.height.takeIf { it > 0 } ?: currentSurfaceHeight
                         )
                     }
                 }
             }
             CarDisplayMode.MEDIA_TV -> {
-                mView?.alpha = 0f
                 wView?.visibility = View.VISIBLE
                 layoutCarWebViewBounds(wView, settings.duoScreenEnabled, safeArea)
                 CarCastStateHolder.setCarWebPlayerActive(
@@ -527,8 +513,10 @@ class CarCastSurfaceRenderer(
         exitCarWebFullscreen()
         CarCastStateHolder.setCarWebPlayerActive(session.carContext, active = false)
         CarCastStateHolder.updateCarSurfaceInfo(ready = false, width = 1280, height = 720)
-        releaseMirrorSurface()
-        mirrorTextureView = null
+        mirrorSurfaceView?.holder?.surface?.let { s ->
+            CarCastStateHolder.detachMirrorTargetSurface(s)
+        }
+        mirrorSurfaceView = null
         composeOverlayView = null
         fullscreenContainer = null
         try {

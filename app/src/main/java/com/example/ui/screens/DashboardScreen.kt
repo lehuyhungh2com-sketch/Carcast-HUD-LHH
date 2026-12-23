@@ -380,6 +380,15 @@ fun DashboardScreen(
                                 Spacer(modifier = Modifier.size(6.dp))
                                 Text("Dừng phản chiếu")
                             }
+                            Text(
+                                text = if (projectionState.isCarSurfaceReady) {
+                                    "Màn hình Yaris Cross đang nhận hình (${projectionState.carSurfaceWidth}x${projectionState.carSurfaceHeight})."
+                                } else {
+                                    "Đã bật nguồn chiếu trên S24 Ultra — Hãy mở biểu tượng CarCast HUD trên màn hình Android Auto của xe (không mở đồng thời Fermata Auto để tránh treo máy)."
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (projectionState.isCarSurfaceReady) HudGreen else HudAmber
+                            )
                         }
 
                         // Voice Command + OLED Phone Blackout quick buttons

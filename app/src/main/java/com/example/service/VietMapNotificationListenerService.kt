@@ -6,11 +6,6 @@ import android.content.Context
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
-import android.view.View
-import android.view.ViewGroup
-import android.widget.FrameLayout
-import android.widget.RemoteViews
-import android.widget.TextView
 import com.example.data.CarCastStateHolder
 import com.example.model.VietMapHudData
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,11 +14,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import java.util.Locale
 
 /**
- * Listens to active background notifications from VietMap Live (`vn.vietmap.live`),
- * including both standard Notification extras and custom RemoteViews layouts,
- * so CarCast HUD can render real-time speed-limit & camera bubbles on the Yaris Cross display.
+ * Listens to active background notifications from VietMap Live (`vn.vietmap.live`) using
+ * lightweight, non-blocking Notification.extras reads only (no cross-process RemoteViews inflation)
+ * so it never stalls the system UI or conflicts with VietMap Live Pro.
  */
 class VietMapNotificationListenerService : NotificationListenerService() {
+
+    private var lastPublishMs: Long = 0L
 
     override fun onListenerConnected() {
         super.onListenerConnected()
@@ -39,6 +36,9 @@ class VietMapNotificationListenerService : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         if (sbn == null) return
         if (!isVietMapPackage(sbn.packageName)) return
+        val now = System.currentTimeMillis()
+        if (now - lastPublishMs < 350L) return
+        lastPublishMs = now
         parseAndPublish(sbn)
     }
 
@@ -79,10 +79,7 @@ class VietMapNotificationListenerService : NotificationListenerService() {
             ?.filter { it.isNotEmpty() }
             .orEmpty()
 
-        // Also safely extract text from custom RemoteViews (commonly used by VietMap Live HUD notifications)
-        val remoteTexts = extractRemoteViewsTexts(notification)
-
-        val allTokens = (listOf(title, text, bigText, subText, infoText, ticker) + textLines + remoteTexts)
+        val allTokens = (listOf(title, text, bigText, subText, infoText, ticker) + textLines)
             .map { it.trim() }
             .filter { it.isNotBlank() }
             .distinct()
@@ -102,52 +99,13 @@ class VietMapNotificationListenerService : NotificationListenerService() {
 
         val parsed = VietMapNotificationParser.parse(
             title = title.ifBlank { allTokens.firstOrNull().orEmpty() },
-            body = listOf(text, bigText, subText, infoText, remoteTexts.joinToString(" · "))
+            body = listOf(text, bigText, subText, infoText)
                 .firstOrNull { it.isNotBlank() }
                 .orEmpty(),
             combined = combined,
             tokens = allTokens
         )
         CarCastStateHolder.updateVietMapHud(parsed)
-    }
-
-    @Suppress("DEPRECATION")
-    private fun extractRemoteViewsTexts(notification: Notification): List<String> {
-        val views = listOfNotNull(
-            notification.bigContentView,
-            notification.contentView,
-            notification.headsUpContentView
-        )
-        if (views.isEmpty()) return emptyList()
-        val collected = mutableListOf<String>()
-        val dummyParent = FrameLayout(applicationContext)
-        for (rv in views) {
-            extractFromSingleRemoteView(rv, dummyParent, collected)
-        }
-        return collected.distinct()
-    }
-
-    private fun extractFromSingleRemoteView(
-        remoteViews: RemoteViews,
-        parent: ViewGroup,
-        out: MutableList<String>
-    ) {
-        runCatching {
-            val inflated = remoteViews.apply(applicationContext, parent)
-            collectTextViews(inflated, out)
-        }
-    }
-
-    private fun collectTextViews(view: View?, out: MutableList<String>) {
-        if (view == null) return
-        if (view is TextView) {
-            val t = view.text?.toString()?.trim().orEmpty()
-            if (t.isNotBlank()) out.add(t)
-        } else if (view is ViewGroup) {
-            for (i in 0 until view.childCount) {
-                collectTextViews(view.getChildAt(i), out)
-            }
-        }
     }
 
     private fun isVietMapPackage(packageName: String?): Boolean {
@@ -224,7 +182,6 @@ object VietMapNotificationParser {
             .filter { it in 0..160 }
             .toList()
 
-        // Standalone numeric tokens like "60" or "80" from VietMap Live RemoteViews / floating bubble
         val standaloneNumbers = tokens
             .mapNotNull { token -> token.trim().toIntOrNull() }
             .filter { it in 0..160 }
