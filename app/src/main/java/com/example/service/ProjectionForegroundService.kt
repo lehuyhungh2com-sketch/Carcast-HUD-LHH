@@ -88,11 +88,7 @@ class ProjectionForegroundService : Service() {
 
     private fun computeMirrorDimensions(): Triple<Int, Int, Int> {
         val qualityMaxH = CarCastStateHolder.appSettings.value.mirrorQuality.maxHeight
-        val windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        val metrics = DisplayMetrics()
-        @Suppress("DEPRECATION")
-        windowManager.defaultDisplay.getRealMetrics(metrics)
-        val dpi = metrics.densityDpi.coerceIn(160, 420)
+        val dpi = resources.displayMetrics.densityDpi.coerceIn(160, 320)
 
         val carW = CarCastStateHolder.projectionState.value.carSurfaceWidth.takeIf { it > 100 } ?: 1280
         val carH = CarCastStateHolder.projectionState.value.carSurfaceHeight.takeIf { it > 100 } ?: 720

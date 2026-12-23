@@ -175,6 +175,55 @@ fun CarCockpitOverlayRoot(
                     onMediaCommand = onMediaCommand
                 )
             }
+
+            state.carDisplayMode == CarDisplayMode.MIRROR_PHONE && state.isMirroringActive -> {
+                // Draw crisp floating VietMap Live Speed & Camera Bubble over the mirrored S24 screen
+                // whenever VietMap Live is posting live alerts/speed limits (works even if VietMap Live
+                // hides its native phone bubble while connected to Android Auto!).
+                if (settings.showVietMapHudOverlay && vietMapHud.isLive) {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(10.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color(0xE80A111F))
+                            .border(
+                                1.5.dp,
+                                if (vietMapHud.alertText != null) HudAmber else accent.copy(alpha = 0.8f),
+                                RoundedCornerShape(16.dp)
+                            )
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        VietMapSpeedSignBadge(hud = vietMapHud, accent = accent)
+                        Column {
+                            Text(
+                                text = vietMapHud.alertText ?: "VietMap Live",
+                                color = if (vietMapHud.alertText != null) HudAmber else accent,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val detail = listOfNotNull(
+                                vietMapHud.currentSpeedKmh?.let { "$it km/h" },
+                                vietMapHud.distanceText,
+                                vietMapHud.roadOrNavText
+                            ).distinct().joinToString(" · ")
+                            if (detail.isNotBlank()) {
+                                Text(
+                                    text = detail,
+                                    color = Color.White,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         // Floating Voice Assistant Banner across all car modes

@@ -216,12 +216,15 @@ object CarCastStateHolder {
     ) {
         releaseProjectionInternal()
         mediaProjection = projection
-        mirrorWidth = ensureEven(width.coerceAtLeast(640))
-        mirrorHeight = ensureEven(height.coerceAtLeast(360))
-        mirrorDpi = dpi.coerceIn(120, 480)
+        val targetW = if (activeTargetSurface?.isValid == true && mirrorWidth >= 640) mirrorWidth else width
+        val targetH = if (activeTargetSurface?.isValid == true && mirrorHeight >= 360) mirrorHeight else height
+        mirrorWidth = ensureEven(targetW.coerceAtLeast(640))
+        mirrorHeight = ensureEven(targetH.coerceAtLeast(360))
+        mirrorDpi = dpi.coerceIn(140, 320)
 
         projection.registerCallback(projectionCallback, mainHandler)
 
+        val validSurface = activeTargetSurface?.takeIf { it.isValid }
         try {
             virtualDisplay = projection.createVirtualDisplay(
                 "CarCastMirrorDisplay",
@@ -229,7 +232,7 @@ object CarCastStateHolder {
                 mirrorHeight,
                 mirrorDpi,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                activeTargetSurface,
+                validSurface,
                 null,
                 mainHandler
             )
@@ -246,18 +249,28 @@ object CarCastStateHolder {
     }
 
     fun attachMirrorTargetSurface(surface: Surface?, width: Int, height: Int) {
+        if (surface != null && !surface.isValid) return
         activeTargetSurface = surface
+        var nextW = mirrorWidth
+        var nextH = mirrorHeight
         if (width > 0 && height > 0) {
             val qualityMaxH = _appSettings.value.mirrorQuality.maxHeight
             val scaledHeight = height.coerceAtMost(qualityMaxH)
             val aspect = width.toFloat() / height.toFloat().coerceAtLeast(1f)
-            mirrorHeight = ensureEven(scaledHeight.coerceAtLeast(360))
-            mirrorWidth = ensureEven((mirrorHeight * aspect).toInt().coerceAtLeast(640))
+            nextH = ensureEven(scaledHeight.coerceAtLeast(360))
+            nextW = ensureEven((nextH * aspect).toInt().coerceAtLeast(640))
         }
+        val dimensionsChanged = (nextW != mirrorWidth || nextH != mirrorHeight)
+        mirrorWidth = nextW
+        mirrorHeight = nextH
+
         val vd = virtualDisplay ?: return
         try {
-            vd.resize(mirrorWidth, mirrorHeight, mirrorDpi)
+            // Attach valid surface first, and only resize if dimensions truly changed (prevents One UI mirror stalls)
             vd.surface = surface
+            if (surface != null && dimensionsChanged) {
+                vd.resize(mirrorWidth, mirrorHeight, mirrorDpi)
+            }
         } catch (t: Throwable) {
             _projectionState.update {
                 it.copy(lastError = "Lỗi gắn Surface phản chiếu: ${t.localizedMessage}")

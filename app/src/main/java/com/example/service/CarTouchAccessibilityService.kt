@@ -10,16 +10,20 @@ import android.os.Looper
 import android.util.DisplayMetrics
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import com.example.data.CarCastStateHolder
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.min
 
 /**
  * AccessibilityService enabling two-way touch control from the Toyota Yaris Cross Android Auto
- * touchscreen to apps running on Samsung S24 Ultra during full-screen mirroring.
+ * touchscreen to apps running on Samsung S24 Ultra during full-screen mirroring, plus targeted
+ * VietMap Live HUD bubble reading (strictly limited to packages containing "vietmap").
  */
 class CarTouchAccessibilityService : AccessibilityService() {
 
@@ -29,6 +33,7 @@ class CarTouchAccessibilityService : AccessibilityService() {
     private var pendingScrollDy = 0f
     private var lastCarWidth = 1280
     private var lastCarHeight = 720
+    private var lastVietMapReadMs = 0L
 
     private val flushScrollRunnable = Runnable {
         flushAccumulatedScroll()
@@ -41,7 +46,41 @@ class CarTouchAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // No screen content reading needed; service is used strictly for gesture injection & Back/Home.
+        val pkg = event?.packageName?.toString()?.lowercase(Locale.ROOT) ?: return
+        if (!pkg.contains("vietmap")) return
+
+        val now = System.currentTimeMillis()
+        if (now - lastVietMapReadMs < 400L) return
+        lastVietMapReadMs = now
+
+        val sourceNode = event.source ?: rootInActiveWindow ?: return
+        val tokens = mutableListOf<String>()
+        collectNodeTexts(sourceNode, tokens, maxDepth = 6)
+
+        val cleaned = tokens.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        if (cleaned.isEmpty()) return
+
+        val combined = cleaned.joinToString(" · ")
+        val parsed = VietMapNotificationParser.parse(
+            title = cleaned.firstOrNull().orEmpty(),
+            body = cleaned.drop(1).take(3).joinToString(" · "),
+            combined = combined,
+            tokens = cleaned
+        )
+        // Publish if we extracted meaningful speed/alert telemetry from VietMap Live's bubble or window
+        if (parsed.speedLimitKmh != null || parsed.currentSpeedKmh != null || parsed.alertText != null) {
+            CarCastStateHolder.updateVietMapHud(parsed)
+        }
+    }
+
+    private fun collectNodeTexts(node: AccessibilityNodeInfo?, out: MutableList<String>, maxDepth: Int) {
+        if (node == null || maxDepth <= 0 || out.size >= 24) return
+        node.text?.toString()?.trim()?.takeIf { it.isNotBlank() }?.let { out.add(it) }
+        node.contentDescription?.toString()?.trim()?.takeIf { it.isNotBlank() }?.let { out.add(it) }
+        val count = node.childCount
+        for (i in 0 until count) {
+            collectNodeTexts(node.getChild(i), out, maxDepth - 1)
+        }
     }
 
     override fun onInterrupt() {
