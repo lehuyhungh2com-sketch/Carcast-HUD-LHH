@@ -15,4 +15,8 @@
     <string name="vietmap_listener_label">CarCast HUD – Đọc HUD VietMap Live</string>
     <string name="oled_blackout_hint">Màn hình S24 Ultra đang tắt để bảo vệ OLED\nChạm đúp vào màn hình để bật sáng lại</string>
     <string name="voice_hint_default">Nói: \"Chỉ đường đi...\", \"Mở YouTube...\", \"Mở VTVgo\"</string>
+    <string name="copyright_owner">Bản quyền thuộc về Lê Huy Hùng (Hậu Lộc - Thanh Hóa)</string>
+    <string name="copyright_tel">Tel: 0919709286</string>
+    <string name="copyright_full">Bản quyền thuộc về Lê Huy Hùng (Hậu Lộc - Thanh Hóa). Tel: 0919709286</string>
+    <string name="github_repo_display">lehuyhungh2com-sketch/Carcast-HUD-LHH</string>
 </resources>

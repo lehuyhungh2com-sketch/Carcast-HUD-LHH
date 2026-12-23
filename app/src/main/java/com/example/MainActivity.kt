@@ -128,6 +128,7 @@ fun CarCastAppRoot(
     val voiceState by viewModel.voiceState.collectAsStateWithLifecycle()
     val isAccessibilityEnabled by viewModel.isAccessibilityEnabled.collectAsStateWithLifecycle()
     val isNotifListenerConnected by viewModel.isNotificationListenerConnected.collectAsStateWithLifecycle()
+    val updateState by viewModel.updateState.collectAsStateWithLifecycle()
 
     var currentTab by rememberSaveable { mutableStateOf(MainTab.DASHBOARD) }
     var isMediaFullscreen by rememberSaveable { mutableStateOf(false) }
@@ -416,6 +417,7 @@ fun CarCastAppRoot(
                                     projectionState = projectionState,
                                     vietMapHud = vietMapHud,
                                     voiceState = voiceState,
+                                    updateState = updateState,
                                     isAccessibilityEnabled = isAccessibilityEnabled,
                                     isNotifListenerEnabled = hasNotifListenerPermission,
                                     isGoogleMapsInstalled = isGoogleMapsInstalled,
@@ -444,6 +446,9 @@ fun CarCastAppRoot(
                                             snackbarHostState.showSnackbar("Đang kích hoạt bộ: ${combo.title}")
                                         }
                                     },
+                                    onCheckForUpdates = { viewModel.checkForUpdates() },
+                                    onOpenUpdateUrl = { url -> viewModel.openExternalUrl(url) },
+                                    onDialAuthor = { viewModel.dialAuthorPhone() },
                                     onOpenAccessibilitySettings = {
                                         viewModel.openAccessibilitySettings()
                                     },
@@ -496,7 +501,11 @@ fun CarCastAppRoot(
 
                                 MainTab.SETTINGS -> HudSettingsScreen(
                                     settings = settings,
+                                    updateState = updateState,
                                     isNotifListenerEnabled = hasNotifListenerPermission,
+                                    onCheckForUpdates = { viewModel.checkForUpdates() },
+                                    onOpenUpdateUrl = { url -> viewModel.openExternalUrl(url) },
+                                    onDialAuthor = { viewModel.dialAuthorPhone() },
                                     onLicensePlateSave = { plate ->
                                         viewModel.setLicensePlate(plate)
                                         scope.launch {

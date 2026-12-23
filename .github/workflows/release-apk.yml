@@ -1,0 +1,75 @@
+name: Build and Release CarCast HUD APK
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - 'README*.md'
+      - 'public/**'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Restore consistent debug keystore
+        run: |
+          if [ -f debug.keystore.base64 ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+          fi
+          if [ ! -f .env ] && [ -f .env.example ]; then
+            cp .env.example .env
+          fi
+
+      - name: Extract app version
+        id: app_version
+        run: |
+          VERSION_NAME=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
+          VERSION_CODE=$(grep -E 'versionCode\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/[^0-9]*([0-9]+).*/\1/')
+          echo "version_name=${VERSION_NAME:-1.1.0}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VERSION_CODE:-2}" >> "$GITHUB_OUTPUT"
+
+      - name: Build CarCast HUD APK
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :app:assembleDebug --no-daemon
+
+      - name: Prepare versioned APK asset
+        run: |
+          VERSION_NAME="${{ steps.app_version.outputs.version_name }}"
+          cp app/build/outputs/apk/debug/app-debug.apk "CarCastHUD-v${VERSION_NAME}.apk"
+          ls -lh "CarCastHUD-v${VERSION_NAME}.apk"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.app_version.outputs.version_name }}
+          name: CarCast HUD v${{ steps.app_version.outputs.version_name }} (Build ${{ steps.app_version.outputs.version_code }})
+          body: |
+            ## CarCast HUD v${{ steps.app_version.outputs.version_name }}
+            - Tự động đóng gói từ nhánh `main` (ký cùng khóa `debug.keystore` để cài đè giữ nguyên dữ liệu trên Samsung S24 Ultra).
+            - Mở ứng dụng **CarCast HUD** trên điện thoại → bấm **Cập nhật** để tải và cài đè bản mới nhất.
+
+            ---
+            Bản quyền thuộc về Lê Huy Hùng (Hậu Lộc - Thanh Hóa). Tel: 0919709286
+          files: CarCastHUD-v${{ steps.app_version.outputs.version_name }}.apk
+          make_latest: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

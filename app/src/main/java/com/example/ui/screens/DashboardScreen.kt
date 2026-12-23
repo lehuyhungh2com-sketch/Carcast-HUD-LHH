@@ -31,6 +31,8 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Phone
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.Warning
@@ -51,9 +53,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.BuildConfig
+import com.example.R
 import com.example.model.AppCombo
 import com.example.model.CarDisplayMode
 import com.example.model.DEFAULT_APP_COMBOS
@@ -65,6 +71,7 @@ import com.example.ui.theme.HudCyan
 import com.example.ui.theme.HudGreen
 import com.example.ui.theme.HudRed
 import com.example.ui.theme.MonoFontFamily
+import com.example.update.UpdateCheckState
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -72,6 +79,7 @@ fun DashboardScreen(
     projectionState: ProjectionState,
     vietMapHud: VietMapHudData,
     voiceState: VoiceAssistantState,
+    updateState: UpdateCheckState,
     isAccessibilityEnabled: Boolean,
     isNotifListenerEnabled: Boolean,
     isGoogleMapsInstalled: Boolean,
@@ -83,6 +91,9 @@ fun DashboardScreen(
     onTriggerVoice: () -> Unit,
     onDismissVoiceBanner: () -> Unit,
     onLaunchCombo: (AppCombo) -> Unit,
+    onCheckForUpdates: () -> Unit,
+    onOpenUpdateUrl: (String) -> Unit,
+    onDialAuthor: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
     onOpenNotificationListenerSettings: () -> Unit,
     onOpenOwnAppDetails: () -> Unit,
@@ -109,6 +120,66 @@ fun DashboardScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            if (updateState is UpdateCheckState.UpdateAvailable) {
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                        ),
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier.border(
+                            1.5.dp,
+                            HudGreen,
+                            MaterialTheme.shapes.medium
+                        )
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SystemUpdate,
+                                    contentDescription = "Cập nhật phiên bản mới",
+                                    tint = HudGreen
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Có bản cập nhật mới ${updateState.release.tagName}",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = HudGreen
+                                    )
+                                    Text(
+                                        text = "Bản hiện tại v${updateState.currentVersion} → Bấm cập nhật để tải APK trực tiếp từ GitHub và cài đè.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Button(
+                                onClick = { onOpenUpdateUrl(updateState.release.bestUpdateUrl) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("dashboard_update_now_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SystemUpdate,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.size(6.dp))
+                                Text("Cập nhật ngay (${updateState.release.tagName})")
+                            }
+                        }
+                    }
+                }
+            }
+
             if (!projectionState.lastError.isNullOrBlank()) {
                 item {
                     Card(
@@ -733,6 +804,71 @@ fun DashboardScreen(
                             ) {
                                 Text("Hướng dẫn GPS →")
                             }
+                        }
+                    }
+                }
+            }
+
+            // 6. Version, Quick Update & Author Copyright Footer
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
+                    ),
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.border(
+                        1.dp,
+                        MaterialTheme.colorScheme.outline.copy(alpha = 0.6f),
+                        MaterialTheme.shapes.medium
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "CarCast HUD v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            TextButton(
+                                onClick = onCheckForUpdates,
+                                modifier = Modifier.testTag("dashboard_check_update_button")
+                            ) {
+                                Text(
+                                    when (updateState) {
+                                        is UpdateCheckState.Checking -> "Đang kiểm tra..."
+                                        is UpdateCheckState.UpdateAvailable -> "Có bản ${updateState.release.tagName}"
+                                        else -> "Kiểm tra cập nhật"
+                                    }
+                                )
+                            }
+                        }
+                        Text(
+                            text = stringResource(R.string.copyright_owner),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                        TextButton(
+                            onClick = onDialAuthor,
+                            modifier = Modifier.testTag("dashboard_author_tel_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Phone,
+                                contentDescription = "Gọi điện tác giả",
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text(stringResource(R.string.copyright_tel))
                         }
                     }
                 }

@@ -25,20 +25,25 @@ import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Phone
 import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.SettingsApplications
 import androidx.compose.material.icons.rounded.Splitscreen
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -53,9 +58,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.BuildConfig
 import com.example.R
 import com.example.model.AppSettings
 import com.example.model.CockpitTheme
@@ -63,12 +70,18 @@ import com.example.model.MirrorQuality
 import com.example.ui.theme.HudAmber
 import com.example.ui.theme.HudGreen
 import com.example.ui.theme.MonoFontFamily
+import com.example.update.GitHubUpdateChecker
+import com.example.update.UpdateCheckState
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HudSettingsScreen(
     settings: AppSettings,
+    updateState: UpdateCheckState,
     isNotifListenerEnabled: Boolean,
+    onCheckForUpdates: () -> Unit,
+    onOpenUpdateUrl: (String) -> Unit,
+    onDialAuthor: () -> Unit,
     onLicensePlateSave: (String) -> Unit,
     onCockpitThemeChange: (CockpitTheme) -> Unit,
     onDuoScreenChange: (Boolean) -> Unit,
@@ -525,7 +538,169 @@ fun HudSettingsScreen(
                 }
             }
 
-            // 4. Safety Reminder
+            // 4. Version, GitHub Auto-Update & Copyright Card
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.border(
+                        1.dp,
+                        if (updateState is UpdateCheckState.UpdateAvailable) HudGreen else MaterialTheme.colorScheme.outline,
+                        MaterialTheme.shapes.medium
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SystemUpdate,
+                                contentDescription = null,
+                                tint = if (updateState is UpdateCheckState.UpdateAvailable) HudGreen else MaterialTheme.colorScheme.primary
+                            )
+                            Column {
+                                Text(
+                                    text = "Phiên bản & Cập nhật GitHub",
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                                Text(
+                                    text = "Đang cài: v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE}) · ${stringResource(R.string.github_repo_display)}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        when (updateState) {
+                            is UpdateCheckState.Idle -> {
+                                Text(
+                                    text = "Bấm kiểm tra để tìm bản APK mới nhất từ GitHub Releases của bạn.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            is UpdateCheckState.Checking -> {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                    Text(
+                                        text = "Đang kiểm tra phiên bản mới trên GitHub...",
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                }
+                            }
+                            is UpdateCheckState.UpToDate -> {
+                                Text(
+                                    text = "Bạn đang sử dụng phiên bản mới nhất (v${updateState.currentVersion}).",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = HudGreen
+                                )
+                            }
+                            is UpdateCheckState.NoReleaseYet -> {
+                                Text(
+                                    text = "Chưa có bản Release trên GitHub. Sau khi bạn đẩy code mới lên nhánh main, GitHub Actions sẽ tự động tạo file APK và phát hành Release.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            is UpdateCheckState.Error -> {
+                                Text(
+                                    text = updateState.message,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = HudAmber
+                                )
+                            }
+                            is UpdateCheckState.UpdateAvailable -> {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        text = "Đã có phiên bản mới: ${updateState.release.tagName}",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = HudGreen
+                                    )
+                                    if (updateState.release.releaseNotes.isNotBlank()) {
+                                        Text(
+                                            text = updateState.release.releaseNotes.take(260),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Button(
+                                        onClick = { onOpenUpdateUrl(updateState.release.bestUpdateUrl) },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("settings_update_now_button")
+                                    ) {
+                                        Text("Cập nhật bản ${updateState.release.tagName} ngay")
+                                    }
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = onCheckForUpdates,
+                                enabled = updateState !is UpdateCheckState.Checking,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("settings_check_update_button")
+                            ) {
+                                Text("Kiểm tra cập nhật")
+                            }
+                            OutlinedButton(
+                                onClick = { onOpenUpdateUrl(GitHubUpdateChecker.RELEASES_PAGE_URL) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("settings_open_releases_button")
+                            ) {
+                                Text("Trang GitHub")
+                            }
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+
+                        // Author Copyright Section
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "Thông tin bản quyền",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = stringResource(R.string.copyright_owner),
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            TextButton(
+                                onClick = onDialAuthor,
+                                modifier = Modifier.testTag("settings_author_tel_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Phone,
+                                    contentDescription = "Gọi điện tác giả",
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.size(6.dp))
+                                Text(stringResource(R.string.copyright_tel))
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 5. Safety Reminder
             item {
                 Card(
                     colors = CardDefaults.cardColors(

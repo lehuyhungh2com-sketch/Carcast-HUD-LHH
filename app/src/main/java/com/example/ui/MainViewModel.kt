@@ -10,6 +10,7 @@ import androidx.car.app.connection.CarConnection
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.Observer
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.data.CarCastPreferencesRepository
 import com.example.data.CarCastStateHolder
 import com.example.model.AppCombo
@@ -23,8 +24,12 @@ import com.example.model.VoiceAssistantState
 import com.example.service.CarTouchAccessibilityService
 import com.example.service.ProjectionForegroundService
 import com.example.service.VietMapNotificationListenerService
+import com.example.update.GitHubUpdateChecker
+import com.example.update.UpdateCheckState
 import com.example.voice.VoiceCommandController
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
@@ -39,6 +44,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val voiceState: StateFlow<VoiceAssistantState> = CarCastStateHolder.voiceState
     val isAccessibilityEnabled: StateFlow<Boolean> = CarTouchAccessibilityService.isRunning
     val isNotificationListenerConnected: StateFlow<Boolean> = VietMapNotificationListenerService.isConnected
+
+    private val _updateState = MutableStateFlow<UpdateCheckState>(UpdateCheckState.Idle)
+    val updateState: StateFlow<UpdateCheckState> = _updateState.asStateFlow()
 
     private val carConnectionObserver = Observer<Int> { type ->
         CarCastStateHolder.updateCarConnectionType(type)
@@ -58,6 +66,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 CarCastStateHolder.updateAppSettings(settings)
             }
         }
+        checkForUpdates()
     }
 
     private fun hasCarConnectionProvider(context: Application): Boolean {
@@ -228,14 +237,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openPlayStoreListing(packageName: String) {
+        openExternalUrl("https://play.google.com/store/apps/details?id=$packageName")
+    }
+
+    fun checkForUpdates() {
+        if (_updateState.value is UpdateCheckState.Checking) return
+        _updateState.value = UpdateCheckState.Checking
+        viewModelScope.launch {
+            _updateState.value = GitHubUpdateChecker.checkLatestRelease(BuildConfig.VERSION_NAME)
+        }
+    }
+
+    fun openExternalUrl(url: String): Boolean {
         val app = getApplication<Application>()
-        val intent = Intent(
-            Intent.ACTION_VIEW,
-            Uri.parse("https://play.google.com/store/apps/details?id=$packageName")
-        ).apply {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        runCatching { app.startActivity(intent) }
+        return runCatching { app.startActivity(intent) }.isSuccess
+    }
+
+    fun dialAuthorPhone(): Boolean {
+        val app = getApplication<Application>()
+        val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:0919709286")).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching { app.startActivity(intent) }.isSuccess
     }
 
     private fun normalizeUrl(raw: String): String {
