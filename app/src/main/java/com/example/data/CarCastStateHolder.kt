@@ -157,9 +157,15 @@ object CarCastStateHolder {
     }
 
     fun updateCarSurfaceInfo(ready: Boolean, width: Int, height: Int) {
-        _projectionState.update {
-            it.copy(
+        _projectionState.update { current ->
+            val updatedConn = if (ready && current.carConnectionType == androidx.car.app.connection.CarConnection.CONNECTION_TYPE_NOT_CONNECTED) {
+                androidx.car.app.connection.CarConnection.CONNECTION_TYPE_PROJECTION
+            } else {
+                current.carConnectionType
+            }
+            current.copy(
                 isCarSurfaceReady = ready,
+                carConnectionType = updatedConn,
                 carSurfaceWidth = width.coerceAtLeast(1),
                 carSurfaceHeight = height.coerceAtLeast(1)
             )

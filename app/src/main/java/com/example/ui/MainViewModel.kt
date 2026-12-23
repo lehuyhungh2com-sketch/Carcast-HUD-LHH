@@ -31,7 +31,7 @@ import kotlinx.coroutines.launch
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val prefsRepo = CarCastPreferencesRepository(application)
-    private val carConnection = CarConnection(application)
+    private var carConnection: CarConnection? = null
 
     val projectionState: StateFlow<ProjectionState> = CarCastStateHolder.projectionState
     val appSettings: StateFlow<AppSettings> = CarCastStateHolder.appSettings
@@ -45,7 +45,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     init {
-        carConnection.type.observeForever(carConnectionObserver)
+        if (hasCarConnectionProvider(application)) {
+            runCatching {
+                CarConnection(application).also { conn ->
+                    carConnection = conn
+                    conn.type.observeForever(carConnectionObserver)
+                }
+            }
+        }
         viewModelScope.launch {
             prefsRepo.settingsFlow.collectLatest { settings ->
                 CarCastStateHolder.updateAppSettings(settings)
@@ -53,8 +60,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun hasCarConnectionProvider(context: Application): Boolean {
+        val pm = context.packageManager
+        val providerInfo = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.resolveContentProvider(
+                    CAR_CONNECTION_AUTHORITY,
+                    PackageManager.ComponentInfoFlags.of(0)
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                pm.resolveContentProvider(CAR_CONNECTION_AUTHORITY, 0)
+            }
+        }.getOrNull()
+        return providerInfo != null
+    }
+
     override fun onCleared() {
-        carConnection.type.removeObserver(carConnectionObserver)
+        carConnection?.type?.removeObserver(carConnectionObserver)
+        carConnection = null
         super.onCleared()
     }
 
@@ -228,5 +252,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         const val PKG_GOOGLE_MAPS = "com.google.android.apps.maps"
         const val PKG_VIETMAP_LIVE = "vn.vietmap.live"
         const val PKG_ANDROID_AUTO = "com.google.android.projection.gearhead"
+        const val CAR_CONNECTION_AUTHORITY = "androidx.car.app.connection"
     }
 }
