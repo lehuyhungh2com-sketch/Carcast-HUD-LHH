@@ -1,0 +1,12 @@
+{
+  "versionCode": 5,
+  "versionName": "1.0.4",
+  "releaseTag": "1.0.4",
+  "fileName": "aadongle_v1.0.4.apk",
+  "mandatory": false,
+  "releaseDate": "2026-12-20",
+  "sha256": "727c2da10ae068dd5beb1562f116a6c350031d24fd11a23a5ae2e73a8227c0d3",
+  "changelog": [
+    "Fix some bugs!"
+  ]
+}

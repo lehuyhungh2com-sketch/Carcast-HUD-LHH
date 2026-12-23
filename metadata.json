@@ -1,0 +1,6 @@
+{
+  "name": "CarCast HUD",
+  "description": "Android Auto screen mirroring companion, dual-app launcher, web TV/YouTube viewer, and live GPS speed bubble HUD for Toyota Yaris Cross and Samsung Galaxy.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

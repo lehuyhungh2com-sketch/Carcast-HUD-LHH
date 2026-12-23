@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">CarCast HUD</string>
+    <string name="app_subtitle">Yaris Cross 2024 &amp; S24 Ultra</string>
+    <string name="notification_channel_name">Phản chiếu màn hình Android Auto</string>
+    <string name="notification_channel_desc">Duy trì phản chiếu màn hình S24 Ultra lên màn hình xe Toyota Yaris Cross.</string>
+    <string name="notification_title">CarCast HUD đang phản chiếu</string>
+    <string name="notification_text_mirroring">Đang chiếu toàn bộ màn hình S24 Ultra (kèm bong bóng VietMap Live) lên xe.</string>
+    <string name="nav_dashboard">Điều khiển</string>
+    <string name="nav_media">YouTube/TV</string>
+    <string name="nav_settings">Cài đặt</string>
+    <string name="nav_guide">Hướng dẫn</string>
+    <string name="accessibility_service_label">CarCast HUD – Chạm màn hình xe</string>
+    <string name="accessibility_service_description">Cho phép chạm và vuốt trực tiếp trên màn hình ô tô Toyota Yaris Cross để điều khiển ứng dụng đang chiếu từ Samsung S24 Ultra.</string>
+    <string name="vietmap_listener_label">CarCast HUD – Đọc HUD VietMap Live</string>
+    <string name="oled_blackout_hint">Màn hình S24 Ultra đang tắt để bảo vệ OLED\nChạm đúp vào màn hình để bật sáng lại</string>
+    <string name="voice_hint_default">Nói: \"Chỉ đường đi...\", \"Mở YouTube...\", \"Mở VTVgo\"</string>
+</resources>
