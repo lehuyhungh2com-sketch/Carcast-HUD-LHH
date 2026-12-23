@@ -609,9 +609,9 @@ fun HudSettingsScreen(
                             }
                             is UpdateCheckState.NoReleaseYet -> {
                                 Text(
-                                    text = "Chưa có bản Release trên GitHub. Sau khi bạn đẩy code mới lên nhánh main, GitHub Actions sẽ tự động tạo file APK và phát hành Release.",
+                                    text = updateState.detailMessage,
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = HudAmber
                                 )
                             }
                             is UpdateCheckState.Error -> {

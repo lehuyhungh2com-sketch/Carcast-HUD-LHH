@@ -88,6 +88,7 @@ import com.example.ui.screens.HudSettingsScreen
 import com.example.ui.screens.MediaTvScreen
 import com.example.ui.screens.SetupGuideScreen
 import com.example.ui.theme.CarCastHudTheme
+import com.example.update.UpdateCheckState
 import kotlinx.coroutines.launch
 
 enum class MainTab(
@@ -133,6 +134,24 @@ fun CarCastAppRoot(
     var currentTab by rememberSaveable { mutableStateOf(MainTab.DASHBOARD) }
     var isMediaFullscreen by rememberSaveable { mutableStateOf(false) }
     var permissionRefreshTrigger by remember { mutableIntStateOf(0) }
+    var manualUpdateRequested by remember { mutableStateOf(false) }
+
+    LaunchedEffect(updateState, manualUpdateRequested) {
+        if (!manualUpdateRequested) return@LaunchedEffect
+        val message = when (val state = updateState) {
+            is UpdateCheckState.Checking, is UpdateCheckState.Idle -> null
+            is UpdateCheckState.UpdateAvailable ->
+                "Đã có bản mới ${state.release.tagName}! Bấm 'Cập nhật ngay' để tải APK."
+            is UpdateCheckState.UpToDate ->
+                "Bạn đang dùng phiên bản mới nhất (v${state.currentVersion})."
+            is UpdateCheckState.NoReleaseYet -> state.detailMessage
+            is UpdateCheckState.Error -> state.message
+        }
+        if (message != null) {
+            manualUpdateRequested = false
+            snackbarHostState.showSnackbar(message)
+        }
+    }
 
     // Refresh permissions & listener status whenever returning from Android System Settings
     DisposableEffect(lifecycleOwner) {
@@ -446,7 +465,10 @@ fun CarCastAppRoot(
                                             snackbarHostState.showSnackbar("Đang kích hoạt bộ: ${combo.title}")
                                         }
                                     },
-                                    onCheckForUpdates = { viewModel.checkForUpdates() },
+                                    onCheckForUpdates = {
+                                        manualUpdateRequested = true
+                                        viewModel.checkForUpdates()
+                                    },
                                     onOpenUpdateUrl = { url -> viewModel.openExternalUrl(url) },
                                     onDialAuthor = { viewModel.dialAuthorPhone() },
                                     onOpenAccessibilitySettings = {
@@ -503,7 +525,10 @@ fun CarCastAppRoot(
                                     settings = settings,
                                     updateState = updateState,
                                     isNotifListenerEnabled = hasNotifListenerPermission,
-                                    onCheckForUpdates = { viewModel.checkForUpdates() },
+                                    onCheckForUpdates = {
+                                        manualUpdateRequested = true
+                                        viewModel.checkForUpdates()
+                                    },
                                     onOpenUpdateUrl = { url -> viewModel.openExternalUrl(url) },
                                     onDialAuthor = { viewModel.dialAuthorPhone() },
                                     onLicensePlateSave = { plate ->

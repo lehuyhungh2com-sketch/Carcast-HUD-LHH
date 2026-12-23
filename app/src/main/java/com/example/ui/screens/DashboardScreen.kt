@@ -40,7 +40,9 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -56,6 +58,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
@@ -71,6 +74,7 @@ import com.example.ui.theme.HudCyan
 import com.example.ui.theme.HudGreen
 import com.example.ui.theme.HudRed
 import com.example.ui.theme.MonoFontFamily
+import com.example.update.GitHubUpdateChecker
 import com.example.update.UpdateCheckState
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -725,6 +729,7 @@ fun DashboardScreen(
                             if (isVietMapInstalled) {
                                 Button(
                                     onClick = onLaunchVietMap,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                                     modifier = Modifier
                                         .weight(1f)
                                         .testTag("launch_vietmap_button")
@@ -734,23 +739,33 @@ fun DashboardScreen(
                                         contentDescription = null,
                                         modifier = Modifier.size(18.dp)
                                     )
-                                    Spacer(modifier = Modifier.size(6.dp))
-                                    Text("VietMap Live")
+                                    Spacer(modifier = Modifier.size(4.dp))
+                                    Text(
+                                        text = "VietMap Live",
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             } else {
                                 OutlinedButton(
                                     onClick = onInstallVietMap,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                                     modifier = Modifier
                                         .weight(1f)
                                         .testTag("install_vietmap_button")
                                 ) {
-                                    Text("Cài VietMap Live")
+                                    Text(
+                                        text = "Cài VietMap",
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             }
 
                             OutlinedButton(
                                 onClick = onLaunchGoogleMaps,
                                 enabled = isGoogleMapsInstalled,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("launch_gmaps_button")
@@ -760,8 +775,12 @@ fun DashboardScreen(
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp)
                                 )
-                                Spacer(modifier = Modifier.size(6.dp))
-                                Text(if (isGoogleMapsInstalled) "Google Maps" else "Chưa cài Maps")
+                                Spacer(modifier = Modifier.size(4.dp))
+                                Text(
+                                    text = if (isGoogleMapsInstalled) "Google Maps" else "Chưa cài Maps",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
 
@@ -780,9 +799,10 @@ fun DashboardScreen(
                             Text("Mở trình phát YouTube & TV toàn màn hình")
                         }
 
-                        Row(
+                        FlowRow(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             if (isVietMapInstalled) {
                                 TextButton(
@@ -795,14 +815,20 @@ fun DashboardScreen(
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Spacer(modifier = Modifier.size(4.dp))
-                                    Text("Quyền nổi VietMap")
+                                    Text(
+                                        text = "Quyền nổi VietMap",
+                                        maxLines = 1
+                                    )
                                 }
                             }
                             TextButton(
                                 onClick = onOpenGuideTab,
                                 modifier = Modifier.testTag("open_gps_fix_guide_button")
                             ) {
-                                Text("Hướng dẫn GPS →")
+                                Text(
+                                    text = "Hướng dẫn GPS →",
+                                    maxLines = 1
+                                )
                             }
                         }
                     }
@@ -813,12 +839,16 @@ fun DashboardScreen(
             item {
                 Card(
                     colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
+                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.78f)
                     ),
                     shape = MaterialTheme.shapes.medium,
                     modifier = Modifier.border(
                         1.dp,
-                        MaterialTheme.colorScheme.outline.copy(alpha = 0.6f),
+                        if (updateState is UpdateCheckState.UpdateAvailable) {
+                            HudGreen.copy(alpha = 0.7f)
+                        } else {
+                            MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
+                        },
                         MaterialTheme.shapes.medium
                     )
                 ) {
@@ -827,31 +857,134 @@ fun DashboardScreen(
                             .fillMaxWidth()
                             .padding(16.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "CarCast HUD v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            TextButton(
-                                onClick = onCheckForUpdates,
-                                modifier = Modifier.testTag("dashboard_check_update_button")
-                            ) {
+                        Text(
+                            text = "CarCast HUD v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            textAlign = TextAlign.Center
+                        )
+
+                        // Live update status feedback right where the user taps
+                        when (updateState) {
+                            is UpdateCheckState.Idle -> {
                                 Text(
-                                    when (updateState) {
-                                        is UpdateCheckState.Checking -> "Đang kiểm tra..."
-                                        is UpdateCheckState.UpdateAvailable -> "Có bản ${updateState.release.tagName}"
-                                        else -> "Kiểm tra cập nhật"
-                                    }
+                                    text = "Kiểm tra bản APK mới nhất trực tiếp từ GitHub Releases.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                            is UpdateCheckState.Checking -> {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                    Text(
+                                        text = "Đang kiểm tra phiên bản trên GitHub...",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            is UpdateCheckState.UpToDate -> {
+                                Text(
+                                    text = "Bạn đang dùng phiên bản mới nhất (v${updateState.currentVersion}).",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = HudGreen,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                            is UpdateCheckState.UpdateAvailable -> {
+                                Text(
+                                    text = "Đã có phiên bản mới ${updateState.release.tagName}! Bấm nút bên dưới để tải APK và cài đè.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = HudGreen,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                            is UpdateCheckState.NoReleaseYet -> {
+                                Text(
+                                    text = updateState.detailMessage,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = HudAmber,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                            is UpdateCheckState.Error -> {
+                                Text(
+                                    text = updateState.message,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = HudAmber,
+                                    textAlign = TextAlign.Center
                                 )
                             }
                         }
+
+                        if (updateState is UpdateCheckState.UpdateAvailable) {
+                            Button(
+                                onClick = { onOpenUpdateUrl(updateState.release.bestUpdateUrl) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("footer_download_update_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SystemUpdate,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.size(6.dp))
+                                Text("Tải & Cập nhật ${updateState.release.tagName}")
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = onCheckForUpdates,
+                                enabled = updateState !is UpdateCheckState.Checking,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("dashboard_check_update_button")
+                            ) {
+                                Text(
+                                    text = if (updateState is UpdateCheckState.Checking) "Đang kiểm tra..." else "Kiểm tra cập nhật",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    val url = if (updateState is UpdateCheckState.NoReleaseYet) {
+                                        GitHubUpdateChecker.ACTIONS_PAGE_URL
+                                    } else {
+                                        GitHubUpdateChecker.RELEASES_PAGE_URL
+                                    }
+                                    onOpenUpdateUrl(url)
+                                },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("dashboard_open_github_button")
+                            ) {
+                                Text(
+                                    text = if (updateState is UpdateCheckState.NoReleaseYet) "Xem Actions" else "Trang GitHub",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+
                         Text(
                             text = stringResource(R.string.copyright_owner),
                             style = MaterialTheme.typography.bodyMedium,

@@ -244,7 +244,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (_updateState.value is UpdateCheckState.Checking) return
         _updateState.value = UpdateCheckState.Checking
         viewModelScope.launch {
-            _updateState.value = GitHubUpdateChecker.checkLatestRelease(BuildConfig.VERSION_NAME)
+            _updateState.value = GitHubUpdateChecker.checkLatestRelease(
+                currentVersionName = BuildConfig.VERSION_NAME,
+                currentVersionCode = BuildConfig.VERSION_CODE
+            )
         }
     }
 
