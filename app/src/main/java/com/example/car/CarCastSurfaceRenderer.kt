@@ -11,8 +11,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.MotionEvent
-import android.view.SurfaceHolder
-import android.view.SurfaceView
+import android.view.Surface
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -50,14 +49,37 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
+/**
+ * Renders CarCast HUD onto the Android Auto NavigationTemplate Surface.
+ *
+ * Uses strict single-producer Surface ownership:
+ * - In MIRROR_PHONE (active): releases Presentation and connects MediaProjection VirtualDisplay
+ *   DIRECTLY onto Android Auto's host Surface (zero nested Presentation/SurfaceView/TextureView,
+ *   eliminating black screens on Android 14-16 & Samsung One UI).
+ * - In COCKPIT_HOME / MEDIA_TV (or MIRROR_PHONE waiting): detaches MediaProjection and hosts the
+ *   Compose Cockpit Home + YouTube/TV DuoScreen WebView via Presentation.
+ */
 class CarCastSurfaceRenderer(
     private val session: CarCastSession
 ) : SurfaceCallback, DefaultLifecycleObserver {
 
+    private enum class SurfaceOwner {
+        NONE,
+        PRESENTATION,
+        DIRECT_MIRROR
+    }
+
     private val mainHandler = Handler(Looper.getMainLooper())
-    private var virtualDisplay: VirtualDisplay? = null
+    private var carHostSurface: Surface? = null
+    private var currentSurfaceWidth: Int = 1280
+    private var currentSurfaceHeight: Int = 720
+    private var currentSurfaceDpi: Int = 240
+    private var currentDensity: Float = 1.5f
+    private var surfaceOwner: SurfaceOwner = SurfaceOwner.NONE
+    private var pendingSwitchRunnable: Runnable? = null
+
+    private var presentationVirtualDisplay: VirtualDisplay? = null
     private var presentation: Presentation? = null
-    private var mirrorSurfaceView: SurfaceView? = null
     private var carWebView: WebView? = null
     private var composeOverlayView: ComposeView? = null
     private var fullscreenContainer: FrameLayout? = null
@@ -66,11 +88,10 @@ class CarCastSurfaceRenderer(
     private var lastLoadedUrl: String? = null
     private var visibleAreaState by mutableStateOf(Rect())
     private var isFullscreenVideoState by mutableStateOf(false)
-    private var currentSurfaceWidth: Int = 1280
-    private var currentSurfaceHeight: Int = 720
-    private var currentDensity: Float = 1.5f
     private var currentWebBounds: Rect = Rect()
+
     private var mediaCommandJob: Job? = null
+    private var projectionStateJob: Job? = null
     private var lastMirrorTouchHintMs: Long = 0L
 
     override fun onCreate(owner: LifecycleOwner) {
@@ -98,38 +119,150 @@ class CarCastSurfaceRenderer(
                 }
             }
         }
+
+        projectionStateJob?.cancel()
+        projectionStateJob = session.lifecycleScope.launch {
+            CarCastStateHolder.projectionState.collectLatest { state ->
+                mainHandler.post {
+                    reconcileSurfaceOwnership(state)
+                }
+            }
+        }
     }
 
     override fun onDestroy(owner: LifecycleOwner) {
         mediaCommandJob?.cancel()
         mediaCommandJob = null
-        tearDownSurface()
+        projectionStateJob?.cancel()
+        projectionStateJob = null
+        tearDownAll()
         session.lifecycle.removeObserver(this)
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
     override fun onSurfaceAvailable(surfaceContainer: SurfaceContainer) {
-        tearDownSurface()
+        tearDownAll()
         val surface = surfaceContainer.surface ?: return
+        if (!surface.isValid) return
+
         val width = surfaceContainer.width.coerceAtLeast(1)
         val height = surfaceContainer.height.coerceAtLeast(1)
         val dpi = surfaceContainer.dpi.coerceIn(120, 480)
+
+        carHostSurface = surface
         currentSurfaceWidth = width
         currentSurfaceHeight = height
+        currentSurfaceDpi = dpi
         currentDensity = dpi / 160f
 
         CarCastStateHolder.updateCarSurfaceInfo(ready = true, width = width, height = height)
+        reconcileSurfaceOwnership(CarCastStateHolder.projectionState.value)
+    }
+
+    private fun reconcileSurfaceOwnership(state: ProjectionState) {
+        val hostSurface = carHostSurface ?: return
+        if (!hostSurface.isValid) return
+
+        val wantsDirectMirror = state.carDisplayMode == CarDisplayMode.MIRROR_PHONE && state.isMirroringActive
+        val desiredOwner = if (wantsDirectMirror) SurfaceOwner.DIRECT_MIRROR else SurfaceOwner.PRESENTATION
+
+        if (desiredOwner == surfaceOwner) {
+            if (desiredOwner == SurfaceOwner.DIRECT_MIRROR) {
+                CarCastStateHolder.attachMirrorTargetSurface(
+                    surface = hostSurface,
+                    width = currentSurfaceWidth,
+                    height = currentSurfaceHeight,
+                    dpi = currentSurfaceDpi
+                )
+            }
+            return
+        }
+
+        cancelPendingSwitch()
+
+        when (desiredOwner) {
+            SurfaceOwner.DIRECT_MIRROR -> {
+                val hadPresentation = (surfaceOwner == SurfaceOwner.PRESENTATION)
+                releasePresentationOnly()
+                surfaceOwner = SurfaceOwner.NONE
+
+                val attachTask = Runnable {
+                    pendingSwitchRunnable = null
+                    val currentHost = carHostSurface
+                    val latest = CarCastStateHolder.projectionState.value
+                    if (currentHost != null && currentHost.isValid &&
+                        latest.carDisplayMode == CarDisplayMode.MIRROR_PHONE &&
+                        latest.isMirroringActive
+                    ) {
+                        surfaceOwner = SurfaceOwner.DIRECT_MIRROR
+                        CarCastStateHolder.attachMirrorTargetSurface(
+                            surface = currentHost,
+                            width = currentSurfaceWidth,
+                            height = currentSurfaceHeight,
+                            dpi = currentSurfaceDpi
+                        )
+                    }
+                }
+
+                if (hadPresentation) {
+                    // Brief delay ensures SurfaceFlinger finishes disconnecting Presentation's producer
+                    // before MediaProjection connects directly to Android Auto's BufferQueue.
+                    pendingSwitchRunnable = attachTask
+                    mainHandler.postDelayed(attachTask, 90L)
+                } else {
+                    attachTask.run()
+                }
+            }
+
+            SurfaceOwner.PRESENTATION -> {
+                val hadMirror = (surfaceOwner == SurfaceOwner.DIRECT_MIRROR)
+                CarCastStateHolder.detachMirrorTargetSurface(hostSurface)
+                surfaceOwner = SurfaceOwner.NONE
+
+                val startPresTask = Runnable {
+                    pendingSwitchRunnable = null
+                    val currentHost = carHostSurface
+                    val latest = CarCastStateHolder.projectionState.value
+                    val stillWantsMirror = latest.carDisplayMode == CarDisplayMode.MIRROR_PHONE &&
+                        latest.isMirroringActive
+                    if (currentHost != null && currentHost.isValid && !stillWantsMirror) {
+                        startPresentationOnHostSurface(currentHost)
+                    }
+                }
+
+                if (hadMirror) {
+                    pendingSwitchRunnable = startPresTask
+                    mainHandler.postDelayed(startPresTask, 90L)
+                } else {
+                    startPresTask.run()
+                }
+            }
+
+            SurfaceOwner.NONE -> Unit
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun startPresentationOnHostSurface(hostSurface: Surface) {
+        releasePresentationOnly()
+        val width = currentSurfaceWidth
+        val height = currentSurfaceHeight
+        val dpi = currentSurfaceDpi
 
         val displayManager = session.carContext.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
-        val vd = displayManager.createVirtualDisplay(
-            "CarCastPresentationDisplay",
-            width,
-            height,
-            dpi,
-            surface,
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY
-        )
-        virtualDisplay = vd
+        val vd = try {
+            displayManager.createVirtualDisplay(
+                "CarCastPresentationDisplay",
+                width,
+                height,
+                dpi,
+                hostSurface,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY
+            )
+        } catch (_: Throwable) {
+            return
+        }
+        presentationVirtualDisplay = vd
+        surfaceOwner = SurfaceOwner.PRESENTATION
 
         val prefsRepo = CarCastPreferencesRepository(session.carContext.applicationContext)
 
@@ -147,47 +280,6 @@ class CarCastSurfaceRenderer(
                     ViewGroup.LayoutParams.MATCH_PARENT
                 )
             }
-
-            // Persistent SurfaceView stays VISIBLE for the entire Android Auto session so its
-            // SurfaceHolder never gets destroyed on mode switches, and works reliably with
-            // MediaProjection VirtualDisplay inside a CarAppService Presentation window.
-            val mSurfaceView = SurfaceView(context).apply {
-                visibility = View.VISIBLE
-                setZOrderOnTop(false)
-                setZOrderMediaOverlay(false)
-                layoutParams = FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.MATCH_PARENT
-                )
-                holder.addCallback(object : SurfaceHolder.Callback {
-                    override fun surfaceCreated(holder: SurfaceHolder) {
-                        val s = holder.surface
-                        if (s != null && s.isValid) {
-                            CarCastStateHolder.attachMirrorTargetSurface(
-                                s,
-                                this@apply.width.takeIf { it > 0 } ?: currentSurfaceWidth,
-                                this@apply.height.takeIf { it > 0 } ?: currentSurfaceHeight
-                            )
-                        }
-                    }
-
-                    override fun surfaceChanged(
-                        holder: SurfaceHolder,
-                        format: Int,
-                        w: Int,
-                        h: Int
-                    ) {
-                        val s = holder.surface
-                        if (s != null && s.isValid) {
-                            CarCastStateHolder.attachMirrorTargetSurface(s, w, h)
-                        }
-                    }
-
-                    override fun surfaceDestroyed(holder: SurfaceHolder) {
-                        CarCastStateHolder.detachMirrorTargetSurface(holder.surface)
-                    }
-                })
-            }.also { mirrorSurfaceView = it }
 
             val fsContainer = FrameLayout(context).apply {
                 setBackgroundColor(AndroidColor.BLACK)
@@ -260,7 +352,7 @@ class CarCastSurfaceRenderer(
                     val voiceState by CarCastStateHolder.voiceState.collectAsState()
 
                     SideEffect {
-                        syncViewLayers(state, settings, visibleAreaState)
+                        syncPresentationLayers(state, settings, visibleAreaState)
                     }
 
                     CarCastHudTheme(darkTheme = true) {
@@ -317,7 +409,6 @@ class CarCastSurfaceRenderer(
                 }
             }.also { composeOverlayView = it }
 
-            rootContainer.addView(mSurfaceView)
             rootContainer.addView(webView)
             rootContainer.addView(composeOverlay)
             rootContainer.addView(fsContainer)
@@ -340,31 +431,9 @@ class CarCastSurfaceRenderer(
         customViewCallback = null
     }
 
-    private fun syncViewLayers(state: ProjectionState, settings: AppSettings, safeArea: Rect) {
-        val mView = mirrorSurfaceView
+    private fun syncPresentationLayers(state: ProjectionState, settings: AppSettings, safeArea: Rect) {
         val wView = carWebView
         when (state.carDisplayMode) {
-            CarDisplayMode.COCKPIT_HOME -> {
-                exitCarWebFullscreen()
-                // Keep SurfaceView VISIBLE underneath the opaque Cockpit Home so its Surface stays alive
-                wView?.visibility = View.GONE
-                CarCastStateHolder.setCarWebPlayerActive(session.carContext, active = false)
-            }
-            CarDisplayMode.MIRROR_PHONE -> {
-                exitCarWebFullscreen()
-                wView?.visibility = View.GONE
-                CarCastStateHolder.setCarWebPlayerActive(session.carContext, active = false)
-                if (state.isMirroringActive) {
-                    val holderSurface = mView?.holder?.surface
-                    if (holderSurface != null && holderSurface.isValid) {
-                        CarCastStateHolder.attachMirrorTargetSurface(
-                            holderSurface,
-                            mView.width.takeIf { it > 0 } ?: currentSurfaceWidth,
-                            mView.height.takeIf { it > 0 } ?: currentSurfaceHeight
-                        )
-                    }
-                }
-            }
             CarDisplayMode.MEDIA_TV -> {
                 wView?.visibility = View.VISIBLE
                 layoutCarWebViewBounds(wView, settings.duoScreenEnabled, safeArea)
@@ -377,6 +446,11 @@ class CarCastSurfaceRenderer(
                     lastLoadedUrl = settings.selectedMediaUrl
                     wView.loadUrl(settings.selectedMediaUrl)
                 }
+            }
+            else -> {
+                exitCarWebFullscreen()
+                wView?.visibility = View.GONE
+                CarCastStateHolder.setCarWebPlayerActive(session.carContext, active = false)
             }
         }
     }
@@ -506,17 +580,17 @@ class CarCastSurfaceRenderer(
     }
 
     override fun onSurfaceDestroyed(surfaceContainer: SurfaceContainer) {
-        tearDownSurface()
+        tearDownAll()
     }
 
-    private fun tearDownSurface() {
+    private fun cancelPendingSwitch() {
+        pendingSwitchRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingSwitchRunnable = null
+    }
+
+    private fun releasePresentationOnly() {
         exitCarWebFullscreen()
         CarCastStateHolder.setCarWebPlayerActive(session.carContext, active = false)
-        CarCastStateHolder.updateCarSurfaceInfo(ready = false, width = 1280, height = 720)
-        mirrorSurfaceView?.holder?.surface?.let { s ->
-            CarCastStateHolder.detachMirrorTargetSurface(s)
-        }
-        mirrorSurfaceView = null
         composeOverlayView = null
         fullscreenContainer = null
         try {
@@ -532,9 +606,19 @@ class CarCastSurfaceRenderer(
         }
         presentation = null
         try {
-            virtualDisplay?.release()
+            presentationVirtualDisplay?.surface = null
+            presentationVirtualDisplay?.release()
         } catch (_: Throwable) {
         }
-        virtualDisplay = null
+        presentationVirtualDisplay = null
+    }
+
+    private fun tearDownAll() {
+        cancelPendingSwitch()
+        CarCastStateHolder.detachMirrorTargetSurface(carHostSurface)
+        releasePresentationOnly()
+        surfaceOwner = SurfaceOwner.NONE
+        carHostSurface = null
+        CarCastStateHolder.updateCarSurfaceInfo(ready = false, width = 1280, height = 720)
     }
 }

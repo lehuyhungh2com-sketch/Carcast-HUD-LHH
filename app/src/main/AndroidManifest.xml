@@ -39,7 +39,7 @@
 
         <meta-data
             android:name="androidx.car.app.minCarApiLevel"
-            android:value="5" />
+            android:value="1" />
 
         <activity
             android:name=".MainActivity"

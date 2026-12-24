@@ -31,6 +31,10 @@ import kotlinx.coroutines.launch
 /**
  * Process-wide state bridge shared between ProjectionForegroundService, CarCastCarAppService,
  * VietMapNotificationListenerService, VoiceCommandController, CarMediaSessionController, and MainViewModel.
+ *
+ * Uses direct-to-Android-Auto Surface attachment for MediaProjection (matching Fermata Auto's
+ * 1-hop VirtualDisplay pipeline) and defers VirtualDisplay creation until a valid non-null car
+ * Surface is handed over (required for reliable frame delivery on Samsung One UI / Android 14-16).
  */
 object CarCastStateHolder {
 
@@ -193,8 +197,6 @@ object CarCastStateHolder {
         setCarDisplayMode(combo.targetMode)
 
         if (combo.launchPackages.isNotEmpty()) {
-            // Launch primary background app first (e.g. VietMap Live so its floating speed bubble appears),
-            // then bring the foreground navigation app (e.g. Google Maps) to the front after a short delay.
             combo.launchPackages.forEachIndexed { index, pkg ->
                 val delayMs = index * 950L
                 mainHandler.postDelayed({
@@ -216,15 +218,72 @@ object CarCastStateHolder {
     ) {
         releaseProjectionInternal()
         mediaProjection = projection
-        val targetW = if (activeTargetSurface?.isValid == true && mirrorWidth >= 640) mirrorWidth else width
-        val targetH = if (activeTargetSurface?.isValid == true && mirrorHeight >= 360) mirrorHeight else height
-        mirrorWidth = ensureEven(targetW.coerceAtLeast(640))
-        mirrorHeight = ensureEven(targetH.coerceAtLeast(360))
+        mirrorWidth = ensureEven(width.coerceAtLeast(640))
+        mirrorHeight = ensureEven(height.coerceAtLeast(360))
         mirrorDpi = dpi.coerceIn(140, 320)
 
         projection.registerCallback(projectionCallback, mainHandler)
 
-        val validSurface = activeTargetSurface?.takeIf { it.isValid }
+        // Mark mirroring active immediately so CarCastSurfaceRenderer releases its Presentation
+        // and hands over the direct Android Auto host Surface. Never call createVirtualDisplay
+        // with a null Surface on Android 14-16 (Samsung One UI stalls frame capture if created null).
+        _projectionState.update { it.copy(isMirroringActive = true, lastError = null) }
+
+        val readySurface = activeTargetSurface?.takeIf { it.isValid }
+        if (readySurface != null) {
+            createOrAttachVirtualDisplay(readySurface)
+        }
+    }
+
+    fun attachMirrorTargetSurface(
+        surface: Surface?,
+        width: Int,
+        height: Int,
+        dpi: Int = mirrorDpi
+    ) {
+        if (surface == null) {
+            detachMirrorTargetSurface(activeTargetSurface)
+            return
+        }
+        if (!surface.isValid) return
+
+        activeTargetSurface = surface
+        if (width > 0 && height > 0) {
+            val qualityMaxH = _appSettings.value.mirrorQuality.maxHeight
+            val scaledHeight = height.coerceAtMost(qualityMaxH)
+            val aspect = width.toFloat() / height.toFloat().coerceAtLeast(1f)
+            mirrorHeight = ensureEven(scaledHeight.coerceAtLeast(360))
+            mirrorWidth = ensureEven((mirrorHeight * aspect).toInt().coerceAtLeast(640))
+        }
+        mirrorDpi = dpi.coerceIn(140, 320)
+
+        if (mediaProjection != null) {
+            createOrAttachVirtualDisplay(surface)
+        }
+    }
+
+    private fun createOrAttachVirtualDisplay(surface: Surface) {
+        val projection = mediaProjection ?: return
+        if (!surface.isValid) return
+
+        val existingVd = virtualDisplay
+        if (existingVd != null) {
+            try {
+                existingVd.resize(mirrorWidth, mirrorHeight, mirrorDpi)
+                existingVd.surface = surface
+                _projectionState.update { it.copy(isMirroringActive = true, lastError = null) }
+                return
+            } catch (_: Throwable) {
+                // Fall through and cleanly recreate VirtualDisplay on the new Surface
+                try {
+                    existingVd.surface = null
+                    existingVd.release()
+                } catch (_: Throwable) {
+                }
+                virtualDisplay = null
+            }
+        }
+
         try {
             virtualDisplay = projection.createVirtualDisplay(
                 "CarCastMirrorDisplay",
@@ -232,7 +291,7 @@ object CarCastStateHolder {
                 mirrorHeight,
                 mirrorDpi,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                validSurface,
+                surface,
                 null,
                 mainHandler
             )
@@ -240,50 +299,21 @@ object CarCastStateHolder {
         } catch (t: Throwable) {
             _projectionState.update {
                 it.copy(
-                    isMirroringActive = false,
-                    lastError = "Không thể khởi tạo VirtualDisplay: ${t.localizedMessage ?: t.javaClass.simpleName}"
+                    lastError = "Không thể gắn luồng chiếu vào màn xe: ${t.localizedMessage ?: t.javaClass.simpleName}"
                 )
-            }
-            releaseProjectionInternal()
-        }
-    }
-
-    fun attachMirrorTargetSurface(surface: Surface?, width: Int, height: Int) {
-        if (surface != null && !surface.isValid) return
-        activeTargetSurface = surface
-        var nextW = mirrorWidth
-        var nextH = mirrorHeight
-        if (width > 0 && height > 0) {
-            val qualityMaxH = _appSettings.value.mirrorQuality.maxHeight
-            val scaledHeight = height.coerceAtMost(qualityMaxH)
-            val aspect = width.toFloat() / height.toFloat().coerceAtLeast(1f)
-            nextH = ensureEven(scaledHeight.coerceAtLeast(360))
-            nextW = ensureEven((nextH * aspect).toInt().coerceAtLeast(640))
-        }
-        val dimensionsChanged = (nextW != mirrorWidth || nextH != mirrorHeight)
-        mirrorWidth = nextW
-        mirrorHeight = nextH
-
-        val vd = virtualDisplay ?: return
-        try {
-            // Attach valid surface first, and only resize if dimensions truly changed (prevents One UI mirror stalls)
-            vd.surface = surface
-            if (surface != null && dimensionsChanged) {
-                vd.resize(mirrorWidth, mirrorHeight, mirrorDpi)
-            }
-        } catch (t: Throwable) {
-            _projectionState.update {
-                it.copy(lastError = "Lỗi gắn Surface phản chiếu: ${t.localizedMessage}")
             }
         }
     }
 
     fun detachMirrorTargetSurface(surface: Surface?) {
-        if (activeTargetSurface == surface) {
+        if (surface == null || activeTargetSurface == surface) {
             activeTargetSurface = null
-            try {
-                virtualDisplay?.surface = null
-            } catch (_: Throwable) {
+            val vd = virtualDisplay
+            if (vd != null) {
+                try {
+                    vd.surface = null
+                } catch (_: Throwable) {
+                }
             }
         }
     }
@@ -296,6 +326,7 @@ object CarCastStateHolder {
 
     private fun releaseProjectionInternal() {
         try {
+            virtualDisplay?.surface = null
             virtualDisplay?.release()
         } catch (_: Throwable) {
         }
